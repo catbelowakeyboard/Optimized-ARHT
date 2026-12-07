@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>OARHT sign in</title>
+<style>
+  /* the sign-in page for the owner's Tailscale devices (server: login.html until a PIN is accepted) */
+  :root {
+    color-scheme: light dark;
+    --bg: #eef2f6; --panel: #ffffff; --line: #e1e7ed; --text: #1e2a36; --muted: #5d6b7a;
+    --accent: #0ea5e9; --accent2: #0284c7; --bad: #dc2626; --watch: #7c3aed;
+    --shadow: 0 12px 40px rgba(15, 30, 50, .14);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0b0f14; --panel: #141b24; --line: #26313d; --text: #e6edf3; --muted: #93a2b2; --shadow: 0 12px 40px rgba(0, 0, 0, .5); }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--text);
+    font: 15px/1.45 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body { display: flex; align-items: center; justify-content: center; min-height: 100dvh; padding: 16px; }
+  .card { width: min(400px, 100%); background: var(--panel); border: 1px solid var(--line); border-radius: 16px;
+    box-shadow: var(--shadow); padding: 28px 24px 24px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 20px; }
+  .mark { width: 24px; height: 24px; border-radius: 7px; background: linear-gradient(135deg, #7dd3fc 0%, var(--accent2) 100%); }
+  p.sub { color: var(--muted); margin: 6px 0 22px; }
+  label { display: block; font-size: 13px; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
+  #pin { width: 100%; height: 56px; font: 600 28px/1 ui-monospace, Consolas, monospace; letter-spacing: .35em; text-align: center;
+    color: var(--text); background: var(--bg); border: 2px solid var(--line); border-radius: 12px; outline: none; }
+  #pin:focus { border-color: var(--accent); }
+  button { width: 100%; height: 50px; margin-top: 14px; border: 0; border-radius: 12px; background: var(--accent2); color: #fff;
+    font: 600 16px/1 inherit; font-family: inherit; cursor: pointer; }
+  button:disabled { opacity: .55; cursor: default; }
+  #msg { min-height: 1.4em; margin-top: 10px; color: var(--bad); font-size: 14px; text-align: center; }
+  .roles { margin-top: 18px; display: grid; gap: 10px; }
+  .role { display: flex; gap: 12px; align-items: flex-start; padding: 12px; border: 1px solid var(--line); border-radius: 12px; }
+  .role b { display: block; font-size: 14px; }
+  .role span { color: var(--muted); font-size: 13px; }
+  .dot { flex: 0 0 auto; width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; color: #fff; font-weight: 700; font-size: 14px; }
+  .dot.control { background: var(--accent2); }
+  .dot.watch { background: var(--watch); }
+  .apk { display: block; margin-top: 14px; text-align: center; color: var(--accent2); font-weight: 600; font-size: 14px; }
+</style>
+</head>
+<body>
+<main class="card">
+  <div class="brand"><span class="mark" aria-hidden="true"></span>OARHT</div>
+  <p class="sub">Enter a PIN to open the viewer on this device.</p>
+  <form id="f">
+    <label for="pin">PIN</label>
+    <input id="pin" type="password" inputmode="numeric" autocomplete="off" pattern="[0-9]*" maxlength="12" required autofocus>
+    <button id="go" type="submit">Sign in</button>
+    <div id="msg" role="alert"></div>
+  </form>
+  <a id="apk" class="apk" href="/app/OARHT.apk" hidden>Get the OARHT app for Android</a>
+  <div class="roles">
+    <div class="role"><div class="dot control" aria-hidden="true">C</div><div><b>Control PIN</b><span>Set up, launch, pause and stop runs: everything the viewer does on the PC.</span></div></div>
+    <div class="role"><div class="dot watch" aria-hidden="true">V</div><div><b>View PIN</b><span>Watch the radar, replay, 3-D view and tornado list. Nothing can be changed.</span></div></div>
+  </div>
+</main>
+<script>
+  // on an Android browser (not already in the app): offer the app
+  if (/Android/i.test(navigator.userAgent) && !/OARHT-Android/.test(navigator.userAgent)) document.getElementById('apk').hidden = false;
+  const f = document.getElementById('f'), pin = document.getElementById('pin'), go = document.getElementById('go'), msg = document.getElementById('msg');
+  f.addEventListener('submit', async e => {
+    e.preventDefault();
+    go.disabled = true; msg.textContent = '';
+    try {
+      const r = await fetch('/api/session/login', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin: pin.value.trim() }) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || ('error ' + r.status));
+      location.replace('/');
+    } catch (err) {
+      msg.textContent = err.message.charAt(0).toUpperCase() + err.message.slice(1);
+      pin.select();
+    } finally { go.disabled = false; }
+  });
+</script>
+</body>
+</html>

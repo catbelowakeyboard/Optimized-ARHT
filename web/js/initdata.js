@@ -54,11 +54,14 @@ const Init = (() => {
   const gfs = () => $('idSource').value === 'gfs';
   const lastHour = () => (gfs() ? 120 : 72);
 
-  // the form's request: source, base time (the GFS run, or ERA5's first hour), hour, map centre
+  // the form's hour: source, base time (the GFS run, or ERA5's first hour), hour (no map needed: the page's start
+  // shows it before the setup, and so the map centre, has loaded)
+  const form = () => ({ source: $('idSource').value, base: `${$('idDate').value}T${pad(+$('idCycle').value)}:00:00Z`,
+                        fh: +$('idHour').value });
+  // the request: the form's hour round the map's centre
   function query() {
     const [lat0, lon0] = mapCentre();
-    return { source: $('idSource').value, base: `${$('idDate').value}T${pad(+$('idCycle').value)}:00:00Z`,
-             fh: +$('idHour').value, lat0, lon0 };
+    return { ...form(), lat0, lon0 };
   }
   const validOf = q => new Date(Date.parse(q.base) + q.fh * 3600e3);
   const when = d => `${d.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' })} ` +
@@ -81,7 +84,7 @@ const Init = (() => {
   }
 
   function showHour() {
-    const q = query();
+    const q = form();
     $('idHourVal').textContent = `${hourText(q)} · valid ${when(validOf(q))}`;
   }
 

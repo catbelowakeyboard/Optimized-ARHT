@@ -25,11 +25,13 @@ const Forecast = (() => {
   // so much), their highs and lows, and the 10 m wind barbs.  None now: every map is one product
   const COMPOSE = {};
   const base = p => (COMPOSE[p] && COMPOSE[p].base) || p;
-  // the run's products a menu entry draws: what it shades, the lines over it, the 10 m wind barbs (the Outputs tab
+  // the wind barbs' two products: true for the 10 m wind, else [u, v] (real data's upper levels: initdata.js)
+  const barbNames = c => c.barbs === true ? ['u10', 'v10'] : c.barbs || null;
+  // the run's products a menu entry draws: what it shades, the lines over it, the wind barbs (the Outputs tab
   // asks the run for these only)
   const needs = p => {
     const c = COMPOSE[p] || {};
-    return [base(p)].concat(c.contour ? [c.contour.product] : [], c.barbs ? ['u10', 'v10'] : []);
+    return [base(p)].concat(c.contour ? [c.contour.product] : [], barbNames(c) || []);
   };
 
   // the filled contours' band width by colour family; none: every map is shaded as a continuous gradient between the
@@ -181,10 +183,10 @@ const Forecast = (() => {
     return out;
   }
 
-  // highs and lows: block means ~8 km across, each the extreme within ~40 km and at least 1 unit off that
-  // neighbourhood's mean, away from the patch's edges
-  function centres(p) {
-    const kmx = (p.x1 - p.x0) / p.nx, b = Math.max(1, Math.round(8 / kmx));
+  // highs and lows: block means reach / 5 across (~8 km), each the extreme within reach (~40 km; real data's
+  // synoptic maps, initdata.js, ~600 km) and at least 1 unit off that neighbourhood's mean, away from the patch's edges
+  function centres(p, reach = 40) {
+    const kmx = (p.x1 - p.x0) / p.nx, b = Math.max(1, Math.round(reach / 5 / kmx));
     const cx = Math.floor(p.nx / b), cy = Math.floor(p.ny / b), R = 5;
     if (cx < 2 * R + 1 || cy < 2 * R + 1) return [];
     const m = new Float32Array(cx * cy);
@@ -301,13 +303,13 @@ const Forecast = (() => {
         const outs = levels.map(() => []);
         for (const p of pats) isolinesAll(p, levels, outs);
         got.segs = levels.map((lv, k) => ({ v: lv, s: outs[k] })).filter(l => l.s.length);
-        if (spec.contour.centers) got.centres = pats.flatMap(centres);
+        if (spec.contour.centers) got.centres = pats.flatMap(p => centres(p, spec.contour.centers === true ? 40 : spec.contour.centers));
         if (spec.contour.fill) got.fills = pats.map(p => fillPatch(p, levels, spec.contour));
       } catch (e) { got.segs = null; }        // not in this frame (a hurricane run, an old frame): no lines
     }
     if (spec && spec.barbs) {
       try {
-        const [u, v] = await Promise.all([fetch('u10'), fetch('v10')]);
+        const [u, v] = await Promise.all(barbNames(spec).map(name => fetch(name)));
         got.u = decode(u.header, u.data); got.v = decode(v.header, v.data);
       } catch (e) { got.u = got.v = null; }
     }

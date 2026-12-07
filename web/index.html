@@ -260,6 +260,21 @@
     </section>
 
     <section id="tab-weather" class="tab">
+      <h3>Real data: GFS and ERA5</h3>
+      <p class="hint">The real atmosphere on the map, drawn like a model viewer: the <b>GFS</b> (NOAA's global model: any run since 2021, its analysis and its forecast out to 5 days) or <b>ERA5</b> (ECMWF's reanalysis: any hour since 1940). Worked out at the data's own 0.25° (~25 km) and shaded smoothly, with contours, highs and lows and wind barbs. Needs internet: ~25 s per hour the first time, then cached.</p>
+      <div class="row checks"><label class="chk" title="Show the real data on the map in place of the run's products (switch off to go back to them)"><input id="idOn" type="checkbox" class="out-switch" role="switch"> Show real data on the map</label></div>
+      <div class="row grid2">
+        <label title="GFS: NOAA's Global Forecast System, a run's analysis (F000) and forecast. ERA5: ECMWF's reanalysis, the best estimate of the past atmosphere">Source <select id="idSource"><option value="gfs">GFS (forecast model)</option><option value="era5">ERA5 (reanalysis)</option></select></label>
+        <label><span id="idDateLab">Run date (UTC)</span> <input id="idDate" type="date"></label>
+        <label title="GFS: the run (cycle). ERA5: the first hour shown"><span id="idCycleLab">Cycle (UTC)</span> <select id="idCycle"></select></label>
+        <label title="What the map shows">Map <select id="idProduct"></select></label>
+      </div>
+      <div class="row buttons"><button id="idLatest" title="The newest GFS run in NOAA's archive">Latest GFS run</button></div>
+      <div class="row col">
+        <label title="Hours after the run's start (GFS: its forecast hour; ERA5: hours after the first hour)"><span id="idHourLab">Forecast hour</span> <input id="idHour" type="range" min="0" max="120" step="1" value="0"> <span id="idHourVal">F000</span></label>
+        <div class="row buttons"><button id="idPrev" title="One hour back">◀ 1 h</button><button id="idNext" title="One hour on">1 h ▶</button><button id="idPlay" title="Loop through the hours (each is downloaded the first time)">▶ Loop</button><span id="idReady" class="hint"></span></div>
+      </div>
+      <p id="idStatus" class="hint"></p>
       <h3>Simulated weather</h3>
       <div class="row checks">
         <label title="Instead of one sounding everywhere, the whole country's weather is simulated: the jet stream's troughs and surface cyclones, Gulf moisture return under the elevated mixed layer, fronts and drylines, the day's heating and the evening low-level jet. Every storm patch takes its air from it, and storms form on their own where CAPE, CIN and lift allow."><input id="synOn" type="checkbox"> Simulate the atmosphere (synoptic mode)</label>
@@ -1055,6 +1070,7 @@
 <script src="/static/js/pcdash.js"></script>
 <script src="/static/js/chasetab.js"></script>
 <script src="/static/js/forecast.js"></script>
+<script src="/static/js/initdata.js"></script>
 <script src="/static/js/app.js"></script>
 </body>
 </html>

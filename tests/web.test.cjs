@@ -93,6 +93,7 @@ function viewer() {
   context.Trop = {init() {}, apply() {}, read() { return {}; }, onPoll() {}, showingPreview() { return false; }, draw() {}};
   context.Metar = {init() {}, onPoll() {}, draw() {}, hit() { return null; }, card() {}};
   context.Vol = {init() {}, open() {}, drawBox() {}};
+  context.Init = {init() {}, showing() { return false; }, composeKey() { return null; }, draw() {}, render() {}};
   context.applyTheme = () => {};
   context.setInterval = () => 0; context.clearInterval = () => {};   // the lightning poll
   context.getJSON = async () => ({found: false});

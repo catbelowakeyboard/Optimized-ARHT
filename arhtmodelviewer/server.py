@@ -405,7 +405,8 @@ class Handler(BaseHTTPRequestHandler):
         return xf.split(",")[0].strip()[:64] if xf else self.client_address[0]
 
     # what a device signed in with the watch PIN may not even read: the PINs, and HRRR fetches it would start
-    WATCH_DENIED = ("/api/remote/config", "/api/hrrr/latest", "/api/hrrr/for", "/api/hrrr/check")
+    WATCH_DENIED = ("/api/remote/config", "/api/hrrr/latest", "/api/hrrr/for", "/api/hrrr/check",
+                    "/api/initdata/latest")
     SESSION_PATHS = ("/api/session", "/api/session/login", "/api/session/logout")
     APK_PATH = "/app/OARHT.apk"                   # android/build.py's output, for phones to install
 
@@ -748,6 +749,18 @@ class Handler(BaseHTTPRequestHandler):
                 runs = sorted((PROJECT / "output" / "runs").glob("*"), reverse=True)[:50]
                 return self._json([{"id": r.name, "radars": sorted(d.name for d in r.iterdir() if d.is_dir())}
                                    for r in runs if r.is_dir()])
+            if path == "/api/initdata/status":
+                from . import initdata
+                base = initdata.parse_time(q["base"]) if q.get("base") else None
+                return self._json(initdata.status(q.get("source"), base, float(q.get("lat0", 35.2)),
+                                                  float(q.get("lon0", -97.6))))
+            if path == "/api/initdata/latest":
+                from . import gfs
+                try:
+                    c = gfs.latest_cycle()
+                except LookupError as exc:
+                    return self._error(502, str(exc))
+                return self._json({"cycle": c.strftime("%Y-%m-%dT%H:00:00Z")})
             if path == "/api/synoptic/status":
                 sim = APP.sim
                 run = getattr(sim, "syn_progress", None) if sim is not None else None
@@ -1080,6 +1093,20 @@ class Handler(BaseHTTPRequestHandler):
         blob = f.products.get(key)
         if blob is None:
             return self._error(404, f"no product {name}")
+        self._send(200, blob, "application/octet-stream", encoding="deflate")
+
+    def _initdata(self, body):
+        """A product of real data (initdata.py: ERA5 or the GFS) on the map's grid, packed like a map product: the
+        first time an hour is asked for, it is downloaded (~25 s)."""
+        from . import initdata
+        try:
+            blob = initdata.product(str(body.get("source", "gfs")), initdata.parse_time(body["base"]),
+                                    int(body.get("fh", 0)), str(body.get("product", "mslp")),
+                                    float(body.get("lat0", 35.2)), float(body.get("lon0", -97.6)))
+        except (KeyError, ValueError) as exc:
+            return self._error(400, str(exc))
+        except (RuntimeError, OSError) as exc:
+            return self._error(502, str(exc))
         self._send(200, blob, "application/octet-stream", encoding="deflate")
 
     def _sst_preview(self, body):
@@ -1494,6 +1521,8 @@ class Handler(BaseHTTPRequestHandler):
                 w, t, extra = _synoptic_world(body)
                 s = w.sounding(float(body["x"]) * 1000.0, float(body["y"]) * 1000.0, t)
                 return self._json(dict(_sounding_payload(s.ice_capped()), **extra))
+            if path == "/api/initdata":
+                return self._initdata(body)
             if path == "/api/hurricane/sst":
                 return self._sst_preview(body)
             if path == "/api/gr2/sites":

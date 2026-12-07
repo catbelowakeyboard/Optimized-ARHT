@@ -454,6 +454,85 @@ def _chaikin(p, n=2):
     return p
 
 
+def parcel_cape(zz, p, T, qv, th0, q0):
+    """(CAPE, CIN, LCL height) of parcels lifted from the bottom of columns on heights zz (m above ground; p, T, qv:
+    (n, len(zz))) with potential temperature th0 and mixing ratio q0: the dry adiabat to the LCL (Bolton), the
+    pseudo-adiabat above it, virtual temperatures both sides; CAPE (J/kg) from the LFC up, CIN below it (in the
+    lowest 5 km when there is none), down to -500."""
+    p0 = p[:, 0]
+    t0 = th0 * (p0 / P0) ** KAPPA
+    e = np.maximum(q0 * p0 / (EPS + q0), 1.0)
+    tlcl = 2840.0 / (3.5 * np.log(t0) - np.log(e / 100.0) - 4.805) + 55.0
+    plcl = P0 * (tlcl / th0) ** (1.0 / KAPPA)
+    the = thetae_bolton(p0, t0, q0)
+    tp = th0[:, None] * (p / P0) ** KAPPA
+    sat = p < plcl[:, None]
+    if sat.any():
+        tp[sat] = _moist_lookup(np.broadcast_to(the[:, None], p.shape)[sat], p[sat])
+    qp = np.where(sat, qv_sat(p, tp), q0[:, None])
+    tvp = tp * (1 + qp / EPS) / (1 + qp)
+    tve = T * (1 + qv / EPS) / (1 + qv)
+    b = G * (tvp - tve) / tve
+    dz = np.gradient(zz)[None, :]
+    # the LCL height: between the levels around its pressure (log-linear), all columns at once
+    rows = np.arange(len(plcl))
+    kl = np.clip(np.argmax(p < plcl[:, None], axis=1), 1, len(zz) - 1)
+    lp = np.log(p)
+    fr = np.clip((lp[rows, kl - 1] - np.log(plcl)) / (lp[rows, kl - 1] - lp[rows, kl]), 0.0, 1.0)
+    zlcl = np.where(plcl >= p[:, 0], 0.0, zz[kl - 1] + fr * (zz[kl] - zz[kl - 1]))
+    above = zz[None, :] >= zlcl[:, None] - 1.0
+    posa = (b > 0) & above
+    has = posa.any(1)
+    klfc = np.where(has, np.argmax(posa, axis=1), len(zz) - 1)
+    kk = np.arange(len(zz))[None, :]
+    cape = np.where(has, (np.maximum(b, 0) * dz * (kk >= klfc[:, None])).sum(1), 0.0)
+    low5 = zz[None, :] <= 5000.0
+    cin = np.where(has, (np.minimum(b, 0) * dz * (kk < klfc[:, None])).sum(1),
+                   (np.minimum(b, 0) * dz * low5).sum(1))
+    cin = np.maximum(cin, -500.0)
+    return cape, cin, zlcl
+
+
+def column_severe(zz, p, T, qv, u, v) -> dict:
+    """The severe-weather parameters of columns on heights zz (m above ground, from 0; p, T, qv, u, v: (n,
+    len(zz))): the mixed-layer (lowest 100 hPa) parcel's CAPE, CIN and LCL, the Bunkers right mover, 0-1 and 0-3 km
+    storm-relative helicity, 0-6 km shear, the significant tornado parameter and the 500 hPa height and wind."""
+    ml = p >= (p[:, :1] - 10000.0)
+    th = T * (P0 / p) ** KAPPA
+    thm = (th * ml).sum(1) / ml.sum(1)
+    qm = (qv * ml).sum(1) / ml.sum(1)
+    cape, cin, zlcl = parcel_cape(zz, p, T, qv, thm, qm)
+    # kinematics
+    sel6 = zz <= 6000.0
+    um, vm = u[:, sel6].mean(1), v[:, sel6].mean(1)
+    lo = zz <= 500.0
+    hi = (zz >= 5500.0) & (zz <= 6000.0)
+    su, sv = u[:, hi].mean(1) - u[:, lo].mean(1), v[:, hi].mean(1) - v[:, lo].mean(1)
+    mag = np.maximum(np.hypot(su, sv), 1e-6)
+    rmu, rmv = um + 7.5 * sv / mag, vm - 7.5 * su / mag
+
+    def srh(depth):
+        s = zz <= depth
+        uu, vv = u[:, s] - rmu[:, None], v[:, s] - rmv[:, None]
+        return (uu[:, 1:] * vv[:, :-1] - uu[:, :-1] * vv[:, 1:]).sum(1)
+
+    srh1 = srh(1000.0)
+    k6 = int(np.argmin(np.abs(zz - 6000.0)))
+    sh6 = np.hypot(u[:, k6] - u[:, 0], v[:, k6] - v[:, 0])
+    stp = ((cape / 1500.0) * np.clip((2000.0 - zlcl) / 1000.0, 0, 1) * (srh1 / 150.0)
+           * np.where(sh6 >= 12.5, np.clip(sh6 / 20.0, 0, 1.5), 0.0) * np.clip((200.0 + cin) / 150.0, 0, 1))
+    stp = np.maximum(stp, 0.0)
+    # 500 hPa
+    ln = np.log(p)
+    k5 = np.argmax(p < 50000.0, axis=1)
+    a = (ln[np.arange(len(k5)), k5 - 1] - math.log(50000.0)) / (ln[np.arange(len(k5)), k5 - 1] - ln[np.arange(len(k5)), k5])
+    z500 = zz[k5 - 1] + a * (zz[k5] - zz[k5 - 1])
+    u500 = u[np.arange(len(k5)), k5 - 1] * (1 - a) + u[np.arange(len(k5)), k5] * a
+    v500 = v[np.arange(len(k5)), k5 - 1] * (1 - a) + v[np.arange(len(k5)), k5] * a
+    return {"mlcape": cape, "mlcin": cin, "lcl": zlcl, "srh1": srh1, "srh3": srh(3000.0), "shear6": sh6, "stp": stp,
+            "rmu": rmu, "rmv": rmv, "z500": z500, "u500": u500, "v500": v500}
+
+
 def _pack(a, lo, hi):
     """uint8 codes (1..255; 0 = no data) of a field between lo and hi, base64."""
     c = np.clip(np.round(1 + 254 * (np.asarray(a, np.float64) - lo) / (hi - lo)), 1, 255)
@@ -1195,65 +1274,7 @@ class SynopticWorld:
         top = ZD <= 16000.0
         zz = ZD[top]
         p, T, qv, u, v = p[:, top], T[:, top], qv[:, top], u[:, top], v[:, top]
-        # mixed-layer parcel: the lowest 100 hPa
-        ml = p >= (p[:, :1] - 10000.0)
-        th = T * (P0 / p) ** KAPPA
-        thm = (th * ml).sum(1) / ml.sum(1)
-        qm = (qv * ml).sum(1) / ml.sum(1)
-        p0 = p[:, 0]
-        t0 = thm * (p0 / P0) ** KAPPA
-        e = np.maximum(qm * p0 / (EPS + qm), 1.0)
-        tlcl = 2840.0 / (3.5 * np.log(t0) - np.log(e / 100.0) - 4.805) + 55.0
-        plcl = P0 * (tlcl / thm) ** (1.0 / KAPPA)
-        the = thetae_bolton(p0, t0, qm)
-        tp = thm[:, None] * (p / P0) ** KAPPA
-        sat = p < plcl[:, None]
-        if sat.any():
-            tp[sat] = _moist_lookup(np.broadcast_to(the[:, None], p.shape)[sat], p[sat])
-        qp = np.where(sat, qv_sat(p, tp), qm[:, None])
-        tvp = tp * (1 + qp / EPS) / (1 + qp)
-        tve = T * (1 + qv / EPS) / (1 + qv)
-        b = G * (tvp - tve) / tve
-        dz = np.gradient(zz)[None, :]
-        # the LCL height: between the levels around its pressure (log-linear), all columns at once
-        rows = np.arange(len(plcl))
-        kl = np.clip(np.argmax(p < plcl[:, None], axis=1), 1, len(zz) - 1)
-        lp = np.log(p)
-        fr = np.clip((lp[rows, kl - 1] - np.log(plcl)) / (lp[rows, kl - 1] - lp[rows, kl]), 0.0, 1.0)
-        zlcl = np.where(plcl >= p[:, 0], 0.0, zz[kl - 1] + fr * (zz[kl] - zz[kl - 1]))
-        above = zz[None, :] >= zlcl[:, None] - 1.0
-        posa = (b > 0) & above
-        has = posa.any(1)
-        klfc = np.where(has, np.argmax(posa, axis=1), len(zz) - 1)
-        kk = np.arange(len(zz))[None, :]
-        cape = np.where(has, (np.maximum(b, 0) * dz * (kk >= klfc[:, None])).sum(1), 0.0)
-        low5 = zz[None, :] <= 5000.0
-        cin = np.where(has, (np.minimum(b, 0) * dz * (kk < klfc[:, None])).sum(1),
-                       (np.minimum(b, 0) * dz * low5).sum(1))
-        cin = np.maximum(cin, -500.0)
-        # kinematics
-        sel6 = zz <= 6000.0
-        um, vm = u[:, sel6].mean(1), v[:, sel6].mean(1)
-        lo = zz <= 500.0
-        hi = (zz >= 5500.0) & (zz <= 6000.0)
-        su, sv = u[:, hi].mean(1) - u[:, lo].mean(1), v[:, hi].mean(1) - v[:, lo].mean(1)
-        mag = np.maximum(np.hypot(su, sv), 1e-6)
-        rmu, rmv = um + 7.5 * sv / mag, vm - 7.5 * su / mag
-        s1 = zz <= 1000.0
-        uu, vv = u[:, s1] - rmu[:, None], v[:, s1] - rmv[:, None]
-        srh1 = (uu[:, 1:] * vv[:, :-1] - uu[:, :-1] * vv[:, 1:]).sum(1)
-        k6 = int(np.argmin(np.abs(zz - 6000.0)))
-        sh6 = np.hypot(u[:, k6] - u[:, 0], v[:, k6] - v[:, 0])
-        stp = ((cape / 1500.0) * np.clip((2000.0 - zlcl) / 1000.0, 0, 1) * (srh1 / 150.0)
-               * np.where(sh6 >= 12.5, np.clip(sh6 / 20.0, 0, 1.5), 0.0) * np.clip((200.0 + cin) / 150.0, 0, 1))
-        stp = np.maximum(stp, 0.0)
-        # 500 hPa
-        ln = np.log(p)
-        k5 = np.argmax(p < 50000.0, axis=1)
-        a = (ln[np.arange(len(k5)), k5 - 1] - math.log(50000.0)) / (ln[np.arange(len(k5)), k5 - 1] - ln[np.arange(len(k5)), k5])
-        z500 = zz[k5 - 1] + a * (zz[k5] - zz[k5 - 1])
-        u500 = u[np.arange(len(k5)), k5 - 1] * (1 - a) + u[np.arange(len(k5)), k5] * a
-        v500 = v[np.arange(len(k5)), k5 - 1] * (1 - a) + v[np.arange(len(k5)), k5] * a
+        K = column_severe(zz, p, T, qv, u, v)
         # surface
         t2 = T[:, 1] - 273.15
         td2 = dewpoint_from_qv(p[:, 1], qv[:, 1]) - 273.15
@@ -1267,9 +1288,10 @@ class SynopticWorld:
         R = lambda a: np.asarray(a, np.float64).reshape(shape)
         # copies, not views: this is cached up to 60 times, and a view keeps the whole 29-field stack alive
         D = lambda a: a[self.dsl].copy()
-        out = {"t": t, "mlcape": R(cape), "mlcin": R(cin), "lcl": R(zlcl), "srh1": R(srh1), "shear6": R(sh6),
-               "stp": R(stp), "t2m": R(t2), "td2m": R(td2), "mslp": mslp, "z500": R(z500),
-               "u500": R(u500), "v500": R(v500), "conv": conv, "rm": (R(rmu), R(rmv)),
+        out = {"t": t, "mlcape": R(K["mlcape"]), "mlcin": R(K["mlcin"]), "lcl": R(K["lcl"]), "srh1": R(K["srh1"]),
+               "shear6": R(K["shear6"]), "stp": R(K["stp"]), "t2m": R(t2), "td2m": R(td2), "mslp": mslp,
+               "z500": R(K["z500"]), "u500": R(K["u500"]), "v500": R(K["v500"]), "conv": conv,
+               "rm": (R(K["rmu"]), R(K["rmv"])),
                "usfc": D(us_f), "vsfc": D(vs_f), "w": D(F[self.FIELDS.index("w")]),
                "rain": F[self.FIELDS.index("prl")][self.dsl] + F[self.FIELDS.index("prc")][self.dsl],
                "ctt": D(F[self.FIELDS.index("ctt")]), "cld": D(F[self.FIELDS.index("cld")]),

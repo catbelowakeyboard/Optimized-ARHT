@@ -25,6 +25,10 @@ const LEGEND_RANGE = {
   w: [0, 80, 10], uh: [0, 2000, 250], wspd: [0, 55, 10], vort: [-0.05, 0.25, 0.05], rain: [0, 8, 1],
   ir: [-90, 40, 10], sst: [20, 32, 2], slp: [900, 1020, 20], hwind: [0, 75, 15], ef: [25, 100, 15],
   etops: [0, 20, 2],
+  // real data's maps (initdata.js)
+  t2m: [-20, 110, 10], td2m: [0, 80, 10], rh: [0, 100, 10], mph: [0, 70, 10], cape: [0, 5000, 1000], srh: [0, 600, 100],
+  scp: [0, 20, 4], cin: [-500, 0, 100], shear: [0, 100, 20], stp: [0, 10, 2], kt850: [0, 100, 20], kt: [0, 200, 40],
+  t850: [-30, 30, 10], pwat: [0, 2.5, 0.5],
 };
 
 const S = {
@@ -813,14 +817,19 @@ function showSounding() {
 // ------------------------------------------------------------------ map data
 // the map shows the run's projection, until a new center is picked after the run has ended: then
 // the next run's (S.detached), and the ended run's frames, drawn around the old center, go away
+function mapCentre() {
+  const run = S.run && !S.detached ? S.run : null;
+  return run ? [run.proj.lat0, run.proj.lon0] : [S.setup.map.lat0, S.setup.map.lon0];
+}
 async function reloadMap() {
   const run = S.run && !S.detached ? S.run : null;
-  const lat0 = run ? run.proj.lat0 : S.setup.map.lat0, lon0 = run ? run.proj.lon0 : S.setup.map.lon0;
+  const [lat0, lon0] = mapCentre();
   const key = `${lat0},${lon0}`;
   if (key === S.mapKey) return;
   S.mapKey = key;
   const proj = run ? run.proj : await projFor(lat0, lon0);
   map.setProjection(proj);
+  if (Init.showing()) Init.render();                // real data is sampled round the map's centre
   const [lines, sites, cities] = await Promise.all([
     getJSON(`/api/map?lat0=${lat0}&lon0=${lon0}`),
     getJSON(`/api/sites?lat0=${lat0}&lon0=${lon0}`),
@@ -1085,7 +1094,8 @@ function onPaletteChange() {
 // or frame) is drawn as soon as it is done; it used to be dropped, and the frame that was loading
 // could come out with the new product's legend or the old one's colors.
 async function showFrame() {
-  if (Trop.showingPreview()) return;            // the Tropics tab's SST map owns the map until switched off
+  if (Init.showing()) return;                   // the real data (the Weather tab) owns the map until switched off,
+  if (Trop.showingPreview()) return;            // and so does the Tropics tab's SST map
   if (!S.frames.length) return;
   if (S.fetching) { S.frameAgain = true; return; }
   S.fetching = true;
@@ -1148,14 +1158,14 @@ async function drawFrame() {
 // a packed map product (products.pack_frame_product) as one canvas per patch in the palette's colors; ``band``
 // (a number, 0 for none): smooth filled contours in bands that wide (forecast.js), else one pixel per cell.  A
 // banded palette with outlines (the EF swath) is always drawn cell by cell
-function packedToRaster(buf, pal, band = null) {
+function packedToRaster(buf, pal, band = null, fam = Colors.PRODUCT_PALETTE[S.product]) {
   const { header, data } = unpack(buf);
   const [scale, offset] = header.codec;
   const lut = Colors.buildLUT(pal, scale, offset);
   // code 0 is "below the range" (no echo, no rain ...), smoothed into as a low value; the SST's 0 is land and a
   // velocity's 0 is no echo: no data (blended as the low end, -64 m/s, a velocity's echo edges came out in a bright
   // inbound fringe)
-  const zeroLow = !['sst', 'vel'].includes(Colors.PRODUCT_PALETTE[S.product]);
+  const zeroLow = !['sst', 'vel'].includes(fam);
   // the band outlines look across a patch's edge into the patch next to it (the EF swath's world-fixed tiles, at
   // different spacings): a tile seam inside a band is no edge
   const across = pal.edges ? nextPatchCodes(header.patches, data) : null;
@@ -1399,7 +1409,7 @@ function markProduct() {
 function updateTimePill(dxKm) {
   const fr = S.frames[S.frameIdx], pill = $('timePill');
   if (!pill || !pill.classList) return;
-  if (!fr) { pill.classList.add('hidden'); return; }
+  if (!fr || Init.showing()) { pill.classList.add('hidden'); return; }   // real data has its own title block
   const valid = new Date(fr.ms), init = new Date(fr.ms - fr.t * 1000);
   const dmy = d => `${d.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' })} ` +
     `${d.toISOString().slice(5, 7)}/${d.toISOString().slice(8, 10)}/${d.toISOString().slice(2, 4)}`;
@@ -1511,16 +1521,18 @@ function drawLightning(g, m, list) {
 function drawOverlay(g, m) {
   const run = S.run;
   if (!S.setup) return;
-  // the simulated weather (synoptic mode), then fronts and air masses, under everything else
-  g.save(); Syn.draw(g, m); g.restore();
+  // the simulated weather (synoptic mode), then fronts and air masses, under everything else (not under real data)
+  const real = Init.showing();
+  if (!real) { g.save(); Syn.draw(g, m); g.restore(); }
   // the model viewer's contours, highs and lows, wind barbs and title over the shaded product (forecast.js)
   let dxKm = 0;
-  if (S.rasterInfo && !isRadarProduct(S.product)) {
+  if (S.rasterInfo && (real || !isRadarProduct(S.product))) {
     const dx = Math.min(...S.rasterInfo.patches.map(p => (p.x1 - p.x0) / p.nx));
     dxKm = isFinite(dx) ? dx : 0;
-    g.save(); Forecast.draw(g, m, S.product, dxKm); g.restore();
+    g.save(); Forecast.draw(g, m, real ? Init.composeKey() : S.product, dxKm); g.restore();
   }
   updateTimePill(dxKm);
+  if (real) { g.save(); Init.draw(g, m); g.restore(); }
   g.save(); Fronts.draw(g, m); g.restore();
   if ($('showLightning').checked && run && !S.detached && S.live) drawLightning(g, m, LIGHTNING.strikes);      // the last hour's strikes, under the warnings
   // the automatic warnings in force (warnings_auto.py), NWS colours in a black casing
@@ -2678,6 +2690,7 @@ function bindUI() {
   SndEdit.init();
   Presets.init();
   Trop.init();
+  Init.init();
   Metar.init();
   Vol.init();
   $('saveSetup').onclick = () => Presets.save(false);

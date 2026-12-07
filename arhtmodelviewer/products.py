@@ -344,11 +344,11 @@ def patch_products(patch, fields=None, *, radars=(), proj=None, only=None) -> di
     return _host_products(out)
 
 
-def pack_frame_product(t: float, name: str, patches: list) -> bytes:
+def pack_frame_product(t: float, name: str, patches: list, codec=None) -> bytes:
     """Binary payload: u32 header length, JSON header, then each patch's codes.
-    ``patches``: list of (rect_json, uint8 array)."""
+    ``patches``: list of (rect_json, uint8 array); ``codec``: (scale, offset, units), else CODECS[name]'s."""
     import json
-    header = {"t": t, "product": name, "codec": CODECS[name][:3], "patches": []}
+    header = {"t": t, "product": name, "codec": codec or CODECS[name][:3], "patches": []}
     blobs = []
     off = 0
     for meta, arr in patches:

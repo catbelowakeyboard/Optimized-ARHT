@@ -127,6 +127,56 @@ class Lambert:
 
 
 # ------------------------------------------------------------------ one forecast hour
+def index(u: str) -> list:
+    """The .idx of GRIB file ``u``: one [number, byte offset, date, name, level, ...] per record."""
+    return [line.split(":") for line in _get(u + ".idx", timeout=30).decode().splitlines() if line.strip()]
+
+
+def grib_records(u: str, recs: list, want, take, progress=None, label: str = "") -> None:
+    """Download the records ``want`` (indices into ``recs``, index(u)) of GRIB file ``u`` by byte range, neighbours
+    in one request, 8 at a time, and hand each to ``take(k, handle)`` as an eccodes message, one at a time (eccodes
+    is not thread-safe)."""
+    import eccodes
+    ranges, run = [], []
+    for k in sorted(want):
+        if run and k != run[-1] + 1:
+            ranges.append(run)
+            run = []
+        run.append(k)
+    if run:
+        ranges.append(run)
+    done = [0]
+    lock = threading.Lock()
+
+    def work(ks):
+        start = int(recs[ks[0]][1])
+        end = int(recs[ks[-1] + 1][1]) - 1 if ks[-1] + 1 < len(recs) else ""
+        blob = None
+        for attempt in range(4):
+            try:
+                blob = _get(u, (start, end))
+                break
+            except Exception:
+                if attempt == 3:
+                    raise
+        for k in ks:
+            a = int(recs[k][1]) - start
+            b = (int(recs[k + 1][1]) - start) if k + 1 < len(recs) else len(blob)
+            with _DECODE, lock:                       # downloads in parallel, decodes one by one
+                h = eccodes.codes_new_from_message(blob[a:b])
+                try:
+                    take(k, h)
+                finally:
+                    eccodes.codes_release(h)
+        with lock:
+            done[0] += len(ks)
+            if progress:
+                progress(done[0] / len(want), label)
+
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        list(ex.map(work, ranges))
+
+
 def fetch_hour(cycle: _dt.datetime, fh: int, progress=None) -> dict:
     """One forecast hour: {"levels": (len(LVARS), len(LEVELS), ny, nx), "sfc": (len(SFC), ny, nx), "grid":
     {...}} on every STRIDE-th point, float32 (from the disk cache when there)."""
@@ -144,8 +194,7 @@ def fetch_hour(cycle: _dt.datetime, fh: int, progress=None) -> dict:
     except Exception as exc:
         raise RuntimeError("the HRRR decoder (eccodes) is not installed: run Setup.cmd once more") from exc
     u = url(cycle, fh)
-    idx = _get(u + ".idx", timeout=30).decode().splitlines()
-    recs = [line.split(":") for line in idx if line.strip()]
+    recs = index(u)
     want = {}
     for k, r in enumerate(recs):
         name, lev = r[3], r[4]
@@ -153,63 +202,29 @@ def fetch_hour(cycle: _dt.datetime, fh: int, progress=None) -> dict:
             want[k] = ("L", LVARS.index(name), LEVELS.index(int(lev.split()[0])))
         elif (name, lev) in SFC:
             want[k] = ("S", SFC.index((name, lev)), 0)
-    # neighbouring records in one request
-    ranges, run = [], []
-    for k in sorted(want):
-        if run and k != run[-1] + 1:
-            ranges.append(run)
-            run = []
-        run.append(k)
-    if run:
-        ranges.append(run)
-    done = [0]
-    lock = threading.Lock()
     out_l = None
     out_s = None
     grid = {}
 
-    def work(ks):
+    def take(k, h):
         nonlocal out_l, out_s
-        start = int(recs[ks[0]][1])
-        end = int(recs[ks[-1] + 1][1]) - 1 if ks[-1] + 1 < len(recs) else ""
-        blob = None
-        for attempt in range(4):
-            try:
-                blob = _get(u, (start, end))
-                break
-            except Exception:
-                if attempt == 3:
-                    raise
-        for k in ks:
-            a = int(recs[k][1]) - start
-            b = (int(recs[k + 1][1]) - start) if k + 1 < len(recs) else len(blob)
-            with _DECODE, lock:                       # eccodes is not thread-safe: downloads in parallel, decodes one by one
-                h = eccodes.codes_new_from_message(blob[a:b])
-                try:
-                    nx, ny = eccodes.codes_get(h, "Nx"), eccodes.codes_get(h, "Ny")
-                    v = eccodes.codes_get_values(h).reshape(ny, nx)[::STRIDE, ::STRIDE].astype(np.float32)
-                    if not grid:
-                        for key in ("Nx", "Ny", "DxInMetres", "latitudeOfFirstGridPointInDegrees",
-                                    "longitudeOfFirstGridPointInDegrees", "LaDInDegrees", "LoVInDegrees",
-                                    "Latin1InDegrees"):
-                            grid[key] = float(eccodes.codes_get(h, key))
-                finally:
-                    eccodes.codes_release(h)
-                if out_l is None:
-                    out_l = np.full((len(LVARS), len(LEVELS)) + v.shape, np.nan, np.float32)
-                    out_s = np.full((len(SFC),) + v.shape, np.nan, np.float32)
-                kind, i, j = want[k]
-                if kind == "L":
-                    out_l[i, j] = v
-                else:
-                    out_s[i] = v
-        with lock:
-            done[0] += len(ks)
-            if progress:
-                progress(done[0] / len(want), f"HRRR {cycle:%Y-%m-%d %HZ} F{fh:02d}")
+        nx, ny = eccodes.codes_get(h, "Nx"), eccodes.codes_get(h, "Ny")
+        v = eccodes.codes_get_values(h).reshape(ny, nx)[::STRIDE, ::STRIDE].astype(np.float32)
+        if not grid:
+            for key in ("Nx", "Ny", "DxInMetres", "latitudeOfFirstGridPointInDegrees",
+                        "longitudeOfFirstGridPointInDegrees", "LaDInDegrees", "LoVInDegrees",
+                        "Latin1InDegrees"):
+                grid[key] = float(eccodes.codes_get(h, key))
+        if out_l is None:
+            out_l = np.full((len(LVARS), len(LEVELS)) + v.shape, np.nan, np.float32)
+            out_s = np.full((len(SFC),) + v.shape, np.nan, np.float32)
+        kind, i, j = want[k]
+        if kind == "L":
+            out_l[i, j] = v
+        else:
+            out_s[i] = v
 
-    with ThreadPoolExecutor(max_workers=8) as ex:
-        list(ex.map(work, ranges))
+    grib_records(u, recs, want, take, progress, f"HRRR {cycle:%Y-%m-%d %HZ} F{fh:02d}")
     if out_l is None or np.isnan(out_s).all():
         raise RuntimeError(f"HRRR {cycle:%Y-%m-%d %HZ} F{fh:02d}: no data decoded")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -220,6 +235,70 @@ def fetch_hour(cycle: _dt.datetime, fh: int, progress=None) -> dict:
     except OSError:
         pass
     return {"levels": out_l, "sfc": out_s, "grid": grid}
+
+
+def level_columns(L, S, rot, zc=ZC, pb=None) -> dict:
+    """Columns on heights zc (m above the source's own ground) from its pressure levels L (len(LVARS), len(LEVELS),
+    N) and surface S (len(SFC), N), the winds turned by rot = (cos, sin) (_turn): its levels above ground, from its
+    2 m / 10 m surface up, interpolated in height; above 100 hPa, isothermal.  ``pb`` (pressure on zc): the storm
+    patches' own pressure -- temperature and relative humidity kept, theta and qv for that pressure."""
+    c, s = rot
+    hgt, tmp, sph, uu, vv = L
+    si = {f"{a}:{b}": S[k] for k, (a, b) in enumerate(SFC)}
+    psfc, zsfc = si["PRES:surface"], si["HGT:surface"]
+    T2, Td2 = si["TMP:2 m above ground"], si["DPT:2 m above ground"]
+    e2 = 611.2 * np.exp(17.67 * (Td2 - 273.15) / (Td2 - 29.65))
+    q2 = EPS * e2 / np.maximum(psfc - e2, 1.0)
+    u10, v10 = _turn(si["UGRD:10 m above ground"], si["VGRD:10 m above ground"], c, s)
+    ul, vl = _turn(uu, vv, c, s)
+    plev = np.asarray(LEVELS, np.float64)[:, None] * 100.0
+    zl = hgt - zsfc[None, :]                       # (25, N) above ground
+    above = (plev < psfc[None, :]) & (zl > 5.0)
+    zl = np.where(above, zl, -1.0)                 # below ground: out of the way (sorted first)
+    qlev = sph / np.maximum(1.0 - sph, 1e-6)
+    # surface + levels, sorted by height per column
+    Z = np.vstack([np.zeros((1, zl.shape[1])), zl]).T                  # (N, 26)
+    Tz = np.vstack([T2[None], tmp]).T
+    Qz = np.vstack([q2[None], qlev]).T
+    Uz = np.vstack([u10[None], ul]).T
+    Vz = np.vstack([v10[None], vl]).T
+    Pz = np.vstack([psfc[None], np.broadcast_to(plev, zl.shape)]).T
+    order = np.argsort(Z, axis=1, kind="stable")
+    Z, Tz, Qz, Uz, Vz, Pz = (np.take_along_axis(a, order, 1) for a in (Z, Tz, Qz, Uz, Vz, Pz))
+    N, M = Z.shape[0], len(zc)
+    zq = np.asarray(zc, np.float64)
+    kk = (Z[:, :, None] <= zq[None, None, :]).sum(1) - 1               # (N, M): the level below
+    kk = np.clip(kk, 0, Z.shape[1] - 2)
+    rows = np.arange(N)[:, None]
+    za, zb = Z[rows, kk], Z[rows, kk + 1]
+    f = np.clip((zq[None, :] - za) / np.maximum(zb - za, 1.0), 0.0, 1.0)
+    lin = lambda A: A[rows, kk] * (1 - f) + A[rows, kk + 1] * f
+    T, qv, u, v = lin(Tz), lin(Qz), lin(Uz), lin(Vz)
+    p = np.exp(np.log(Pz[rows, kk]) * (1 - f) + np.log(Pz[rows, kk + 1]) * f)
+    # above the top level: isothermal, the pressure falling hydrostatically, winds held
+    ztop, Ttop, ptop = Z[:, -1:], Tz[:, -1:], Pz[:, -1:]
+    hi = zq[None, :] > ztop
+    T = np.where(hi, Ttop, T)
+    p = np.where(hi, ptop * np.exp(-G * (zq[None, :] - ztop) / (RD * Ttop)), p)
+    qv = np.where(hi, np.minimum(Qz[:, -1:], 3e-6), qv)
+    rh = np.clip(qv / qv_sat(p, T), 0.0, 1.0)
+    if pb is not None:
+        # the storm patches' own pressure (the world is flat): T and RH height for height, and never near
+        # saturation above the boundary layer (the patches get the air, not its clouds)
+        p = np.broadcast_to(np.asarray(pb, np.float64)[None, :], T.shape)
+        cap = np.where(zq[None, :] > 1500.0, RH_MAX, 0.95)
+        rh = np.minimum(rh, cap)
+        qv = rh * qv_sat(p, T)
+        qv = np.where(T < 273.15, np.minimum(qv, RH_MAX * qv_sat_ice(p, T)), qv)
+    qv = np.maximum(qv, 1e-7)
+    th = T * (P0 / p) ** KAPPA
+    return {"p": np.array(p), "T": T, "th": th, "qv": qv, "u": u, "v": v, "h": np.full(N, 1000.0),
+            "z_trop": np.full(N, 12000.0)}
+
+
+def _turn(u, v, c, s):
+    """Grid-relative (the source's) -> world grid-relative: rotate by the angle between the grids."""
+    return u * c - v * s, u * s + v * c
 
 
 # ------------------------------------------------------------------ the world
@@ -321,8 +400,7 @@ class HrrrWorld(SynopticWorld):
         return np.cos(d), np.sin(d)
 
     def _turn(self, u, v, c, s):
-        """Grid-relative (HRRR) -> world grid-relative: rotate by the angle between the grids."""
-        return u * c - v * s, u * s + v * c
+        return _turn(u, v, c, s)
 
     # ------------------------------------------------------------ time
     def calendar(self, t: float) -> _dt.datetime:
@@ -397,62 +475,7 @@ class HrrrWorld(SynopticWorld):
         return P
 
     def _build(self, P, t, zc=ZC, pb=None):
-        """Columns on heights zc (m above the HRRR's own ground): its levels above ground, from its 2 m / 10 m
-        surface up, interpolated in height; above 100 hPa, isothermal.  ``pb`` (pressure on zc): the storm
-        patches' own pressure -- temperature and relative humidity kept, theta and qv for that pressure."""
-        L, S = P["L"], P["S"]                          # (5, 25, N), (8, N)
-        c, s = P["rot"]
-        hgt, tmp, sph, uu, vv = L
-        si = {f"{a}:{b}": S[k] for k, (a, b) in enumerate(SFC)}
-        psfc, zsfc = si["PRES:surface"], si["HGT:surface"]
-        T2, Td2 = si["TMP:2 m above ground"], si["DPT:2 m above ground"]
-        e2 = 611.2 * np.exp(17.67 * (Td2 - 273.15) / (Td2 - 29.65))
-        q2 = EPS * e2 / np.maximum(psfc - e2, 1.0)
-        u10, v10 = self._turn(si["UGRD:10 m above ground"], si["VGRD:10 m above ground"], c, s)
-        ul, vl = self._turn(uu, vv, c, s)
-        plev = np.asarray(LEVELS, np.float64)[:, None] * 100.0
-        zl = hgt - zsfc[None, :]                       # (25, N) above ground
-        above = (plev < psfc[None, :]) & (zl > 5.0)
-        zl = np.where(above, zl, -1.0)                 # below ground: out of the way (sorted first)
-        qlev = sph / np.maximum(1.0 - sph, 1e-6)
-        # surface + levels, sorted by height per column
-        Z = np.vstack([np.zeros((1, zl.shape[1])), zl]).T                  # (N, 26)
-        Tz = np.vstack([T2[None], tmp]).T
-        Qz = np.vstack([q2[None], qlev]).T
-        Uz = np.vstack([u10[None], ul]).T
-        Vz = np.vstack([v10[None], vl]).T
-        Pz = np.vstack([psfc[None], np.broadcast_to(plev, zl.shape)]).T
-        order = np.argsort(Z, axis=1, kind="stable")
-        Z, Tz, Qz, Uz, Vz, Pz = (np.take_along_axis(a, order, 1) for a in (Z, Tz, Qz, Uz, Vz, Pz))
-        N, M = Z.shape[0], len(zc)
-        zq = np.asarray(zc, np.float64)
-        kk = (Z[:, :, None] <= zq[None, None, :]).sum(1) - 1               # (N, M): the level below
-        kk = np.clip(kk, 0, Z.shape[1] - 2)
-        rows = np.arange(N)[:, None]
-        za, zb = Z[rows, kk], Z[rows, kk + 1]
-        f = np.clip((zq[None, :] - za) / np.maximum(zb - za, 1.0), 0.0, 1.0)
-        lin = lambda A: A[rows, kk] * (1 - f) + A[rows, kk + 1] * f
-        T, qv, u, v = lin(Tz), lin(Qz), lin(Uz), lin(Vz)
-        p = np.exp(np.log(Pz[rows, kk]) * (1 - f) + np.log(Pz[rows, kk + 1]) * f)
-        # above the top level: isothermal, the pressure falling hydrostatically, winds held
-        ztop, Ttop, ptop = Z[:, -1:], Tz[:, -1:], Pz[:, -1:]
-        hi = zq[None, :] > ztop
-        T = np.where(hi, Ttop, T)
-        p = np.where(hi, ptop * np.exp(-G * (zq[None, :] - ztop) / (RD * Ttop)), p)
-        qv = np.where(hi, np.minimum(Qz[:, -1:], 3e-6), qv)
-        rh = np.clip(qv / qv_sat(p, T), 0.0, 1.0)
-        if pb is not None:
-            # the storm patches' own pressure (the world is flat): T and RH height for height, and never near
-            # saturation above the boundary layer (the patches get the air, not its clouds)
-            p = np.broadcast_to(np.asarray(pb, np.float64)[None, :], T.shape)
-            cap = np.where(zq[None, :] > 1500.0, RH_MAX, 0.95)
-            rh = np.minimum(rh, cap)
-            qv = rh * qv_sat(p, T)
-            qv = np.where(T < 273.15, np.minimum(qv, RH_MAX * qv_sat_ice(p, T)), qv)
-        qv = np.maximum(qv, 1e-7)
-        th = T * (P0 / p) ** KAPPA
-        return {"p": np.array(p), "T": T, "th": th, "qv": qv, "u": u, "v": v, "h": np.full(N, 1000.0),
-                "z_trop": np.full(N, 12000.0)}
+        return level_columns(P["L"], P["S"], P["rot"], zc, pb)
 
     def columns_for_model(self, X, Y, t: float, z, pb) -> dict:
         """Columns for the storm patches: on their levels z, with their pressure pb (see _build)."""

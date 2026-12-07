@@ -36,7 +36,7 @@ log = logging.getLogger(__name__)
 
 IMAGE_MAGIC = b"CUDACPU-IMAGE-1\n"
 #: bump when the CUDA -> C++ translation or the kernel scan changes (part of every cache key)
-TRANSLATOR = "3"
+TRANSLATOR = "4"
 _HEADER = RUNTIME / "cuda_cpu.h"
 _RT_SOURCE = RUNTIME / "cudacpu_rt.cpp"
 _LOCK = threading.RLock()
@@ -178,8 +178,10 @@ _GLOBAL_FN = re.compile(r"__global__\s+(?:__launch_bounds__\s*\([^()]*\)\s*)?(?:
 _SYNC = re.compile(r"\b(__syncthreads|__syncthreads_count|__syncthreads_or|__syncthreads_and|__syncwarp|__shfl\w*_sync|__ballot_sync|__any_sync|__all_sync)\b")
 _FN_DEF = re.compile(r"([A-Za-z_]\w*)\s*\([^;{}]*\)\s*(?:const\s*)?\{")
 #: kernels whose warp exchange is an optimisation with an exact per-lane fallback (ArWen's
-#: positive-definite advection evaluates a warp edge's neighbour itself), so lanes may run alone
-_LANE_SAFE = {"pd_flux_limit", "pd_limit_fluxes"}
+#: positive-definite advection evaluates a warp edge's neighbour itself), so lanes may run alone.
+#: pd_renorm_apply is the same pattern: it shares the x-neighbour's cell scale over the warp and evaluates it itself
+#: when the neighbour is not in its warp (as a plain launch instead of fibers 27 -> 3.4 ms a call, bit-identical)
+_LANE_SAFE = {"pd_flux_limit", "pd_limit_fluxes", "pd_renorm_apply"}
 
 
 def _cpp_source(code: str) -> str:

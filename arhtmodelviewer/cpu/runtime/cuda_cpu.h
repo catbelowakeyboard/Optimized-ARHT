@@ -23,6 +23,7 @@
 #include <atomic>
 #include <type_traits>
 #include <utility>
+#include <tuple>
 #include <vector>
 #include <xmmintrin.h>
 
@@ -64,10 +65,10 @@ static inline int2 make_int2(int x, int y) { return {x, y}; }
 static inline uint4 make_uint4(unsigned x, unsigned y, unsigned z, unsigned w) { return {x, y, z, w}; }
 static inline double2 make_double2(double x, double y) { return {x, y}; }
 
-thread_local uint3 threadIdx;
-thread_local uint3 blockIdx;
-thread_local dim3 blockDim;
-thread_local dim3 gridDim;
+static thread_local uint3 threadIdx;
+static thread_local uint3 blockIdx;
+static thread_local dim3 blockDim;
+static thread_local dim3 gridDim;
 static const int warpSize = 32;
 
 // ------------------------------------------------------------------ math (CUDA's device library)
@@ -351,6 +352,16 @@ template <class... CcA> struct __cc_sig<void (*)(CcA...)> {
         CcF(*reinterpret_cast<std::remove_cv_t<std::remove_reference_t<CcA>>*>(a[CcI])...);
     }
     static constexpr size_t n = sizeof...(CcA);
+    // plain launches: the arguments copied once into locals, then the kernel inlined into the thread loop
+    using tuple_t = std::tuple<std::remove_cv_t<std::remove_reference_t<CcA>>...>;
+    template <size_t... CcI>
+    static inline __attribute__((always_inline)) tuple_t load(void* const* a, std::index_sequence<CcI...>) {
+        return tuple_t(*reinterpret_cast<std::remove_cv_t<std::remove_reference_t<CcA>>*>(a[CcI])...);
+    }
+    template <auto CcF, size_t... CcI>
+    static inline __attribute__((always_inline)) void run(tuple_t& t, std::index_sequence<CcI...>) {
+        [[clang::always_inline]] CcF(std::get<CcI>(t)...);
+    }
 };
 
 template <auto CcF> static void __cc_body(void* const* a) {
@@ -408,11 +419,13 @@ static void __cc_blocks(void* vctx, long long b0, long long b1, int) {
         if (CcFib) {
             __cc_run_block_fibers(nthr);
         } else {
+            using S = __cc_sig<decltype(CcF)>;
+            auto args = S::load(L->args, std::make_index_sequence<S::n>{});
             for (unsigned z = 0; z < b.z; ++z)
                 for (unsigned y = 0; y < b.y; ++y)
                     for (unsigned x = 0; x < b.x; ++x) {
                         threadIdx = {x, y, z};
-                        __cc_body<CcF>(L->args);
+                        S::template run<CcF>(args, std::make_index_sequence<S::n>{});
                     }
         }
     }

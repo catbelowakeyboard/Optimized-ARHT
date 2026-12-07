@@ -9,7 +9,6 @@ import numpy as np
 from arhtmodelviewer import backend, fastdiff, sim as S
 
 
-@unittest.skipIf(backend.is_cpu(), "the two-pass kernels need the GPU")
 class FastDiffusionTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -76,6 +75,22 @@ class FastDiffusionTests(unittest.TestCase):
                 self.assertGreater(scale, 0.0)
                 self.assertLess(float(np.abs(fast.astype(np.float64) - stock).max()), 1e-5 * scale,
                                 f"{stagger} time_t={time_t}: more than rounding apart")
+
+    @unittest.skipUnless(backend.is_cpu(), "on CUDA gpuwm contracts FMAs, differently in the two kernels")
+    def test_on_the_cpu_the_passes_are_bit_identical(self):
+        import cupy as cp
+        st = self.sim.engine.patches[0].state
+        nz, ny, nx = st.thp.shape
+        rng = np.random.default_rng(13)
+        km = cp.asarray(rng.uniform(0, 3000, (nz, ny, nx)).astype(np.float32))
+        defo = tuple(cp.asarray(rng.normal(0, 2e-3, (nz, ny, nx)).astype(np.float32)) for _ in range(3))
+        base = np.zeros((nz + 1, ny, nx), np.float32)
+        for time_t in (False, True):
+            np.testing.assert_array_equal(self.tendency(True, km, base, time_t),
+                                          self.tendency(False, km, base, time_t), f"w time_t={time_t}")
+            for stagger in ("x", "y"):
+                np.testing.assert_array_equal(self.uv(True, km, defo, time_t, stagger),
+                                              self.uv(False, km, defo, time_t, stagger), f"{stagger} time_t={time_t}")
 
     def test_v_takes_u_factors_only_for_the_same_k(self):
         import cupy as cp

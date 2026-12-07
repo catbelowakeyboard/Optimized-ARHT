@@ -24,6 +24,9 @@ on the default 160 x 160 x 50 patch.  The factors equal gpuwm's to the bit; the 
 the same way (a computed product and a loaded one contract differently).  Only with gpuwm's default diffusion build
 (GPUWM_WRF_EXACT_C_DIFFUSION, which those helpers' plain products belong to); otherwise, or if gpuwm's source no
 longer has the expected shape, u and v stay on gpuwm's kernels.
+
+CPU backend (on since 2026-12-07): its kernels are compiled without FMA contraction, so there the two passes give
+gpuwm's numbers to the bit (a 150 km run, 20 steps: all 72 state fields identical with the switch on and off).
 """
 import re
 
@@ -199,11 +202,10 @@ def enable(on: bool) -> None:
     """Route gpuwm's launch_wrf_smag2d_hd w case through the two passes (on) or back to gpuwm's kernel (off).  For the
     whole process: Engine sets it from its options when it is built."""
     global _ORIGINAL
-    from . import backend
     from gpuwm.core import dycore as D
     if _ORIGINAL is None:
         _ORIGINAL = D.launch_wrf_smag2d_hd
-    D.launch_wrf_smag2d_hd = _launch if (on and not backend.is_cpu()) else _ORIGINAL
+    D.launch_wrf_smag2d_hd = _launch if on else _ORIGINAL
 
 
 def enabled() -> bool:

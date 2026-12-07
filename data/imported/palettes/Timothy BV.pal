@@ -1,0 +1,36 @@
+; Generated Color Table with Tools by Garrett Helms for WxTools.org
+Product: BV
+Units: KTS
+Scale: 1.94
+Step: 10
+RF: 64 64 64
+
+SolidColor: -140 255 0 255
+SolidColor: -130 200 0 255
+SolidColor: -120 150 0 255
+SolidColor: -110 100 0 255
+SolidColor: -100 0 0 255
+SolidColor: -90 0 125 255
+SolidColor: -80 0 200 255
+SolidColor: -70 0 255 255
+SolidColor: -60 0 255 150
+SolidColor: -50 0 255 0
+SolidColor: -40 0 170 0
+SolidColor: -30 0 100 0
+SolidColor: -20 60 100 60
+SolidColor: -10 88 100 88
+SolidColor: 0 100 88 88
+SolidColor: 10 100 70 70
+SolidColor: 20 100 0 0
+SolidColor: 30 170 0 0
+SolidColor: 40 255 0 0
+SolidColor: 50 255 50 0
+SolidColor: 60 255 100 0
+SolidColor: 70 255 150 0
+SolidColor: 80 255 200 0
+SolidColor: 90 255 255 0
+SolidColor: 100 255 255 50
+SolidColor: 110 255 255 100
+SolidColor: 120 255 255 150
+SolidColor: 130 255 255 200
+SolidColor: 140 255 255 255

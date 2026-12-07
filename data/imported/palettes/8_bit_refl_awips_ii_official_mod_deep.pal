@@ -1,0 +1,24 @@
+; WFO EAX Base Reflectivity Color Table Modified - Deep (Neon blues, deep green, dark red)
+
+Product: BR
+Units: DBZ
+Step: 5
+
+Color: -30 116 78 173
+Color: -20 150 150 82
+Color: -10 204 208 175
+; blues from 2015 AWIPS Neon (10/15/19/22 dBZ stops remapped onto 0-20)
+Color: 0 19 33 62
+Color: 7 22 65 175
+Color: 12 30 148 242
+Color: 16 140 230 255
+Color: 20 0 185 10
+Color: 34 0 58 0
+Color: 40 255 225 0 255 128 0
+Color: 50 215 0 0
+Color: 55 120 0 0 35 0 0
+color: 60 255 255 255 255 146 255
+color: 65 255 117 255 225 11 227
+color: 70 178 0 255 99 0 214
+color: 75 5 236 240 1 32 32
+Color: 80 0 0 0

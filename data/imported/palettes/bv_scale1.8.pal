@@ -1,0 +1,20 @@
+Product: BV
+Units: m/s
+Scale: 1.8
+
+Color: -100 0 8 213
+Color: -55 10 23 88
+Color: -37.7 10 93 120
+Color: -26.8 5 132 94
+Color: -16.7 0 180 0
+Color: -1 180 240 200
+Color: 0 200 200 200
+Color: 1 240 200 180
+Color: 5 255 160 100
+Color: 10 255 120 50
+Color: 20 200 50 0
+Color: 26 180 0 0
+Color4: 42.1 73 4 4 254
+Color4: 57.6 90 5 98 254
+Color: 99.3 188 0 241
+Color: 100 80 6 113
